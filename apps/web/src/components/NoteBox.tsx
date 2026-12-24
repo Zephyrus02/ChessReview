@@ -6,7 +6,7 @@ export function NoteBox({ note, onSave }: { note: Note | undefined; onSave: (not
   const [open, setOpen] = useState(false);
   if (!open && !note) {
     return (
-      <button className="mt-1 cursor-pointer text-muted underline hover:text-ink" onClick={() => setOpen(true)}>
+      <button className="mt-2 block cursor-pointer text-ground/60 underline hover:text-ground" onClick={() => setOpen(true)}>
         Note why you played this
       </button>
     );
@@ -14,7 +14,7 @@ export function NoteBox({ note, onSave }: { note: Note | undefined; onSave: (not
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       <select
-        className="field py-1" aria-label="Reason for the move" value={note?.tag ?? ""}
+        className="field py-1 text-ink" aria-label="Reason for the move" value={note?.tag ?? ""}
         onChange={(e) => onSave(e.target.value ? { tag: e.target.value as Note["tag"], text: note?.text ?? "" } : undefined)}
       >
         <option value="">Choose a reason</option>
@@ -22,7 +22,7 @@ export function NoteBox({ note, onSave }: { note: Note | undefined; onSave: (not
       </select>
       {note && (
         <input
-          className="field min-w-0 flex-1 py-1" aria-label="Your note" placeholder="In your own words (optional)" maxLength={500}
+          className="field min-w-0 flex-1 py-1 text-ink" aria-label="Your note" placeholder="In your own words (optional)" maxLength={500}
           value={note.text} onChange={(e) => onSave({ ...note, text: e.target.value })}
         />
       )}

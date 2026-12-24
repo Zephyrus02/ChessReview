@@ -74,6 +74,10 @@ on the same disk, so copy them elsewhere too:
 To restore, stop the app, replace `chess.db` with a copy, delete `chess.db-wal` and
 `chess.db-shm`, and start it again. On a Mac, `npm run backup` makes a copy on demand.
 
+## The coach
+The robot that delivers the comments is `apps/web/public/coach.svg`, drawn for this project and
+free to use (CC0). Replace that file to use another picture you have the right to use.
+
 ## Known limits
 - Labels have not been compared move by move with Chess.com, so some will differ.
 - Accuracy was fitted to Chess.com's scores but still differs by about 8 points on average.

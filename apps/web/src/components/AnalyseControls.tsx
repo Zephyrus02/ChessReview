@@ -47,7 +47,12 @@ export function AnalyseControls({ data, busy, onStart, onCancel }: Props) {
 
   const review = data?.review;
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      {review && (
+        <span className="mr-1 text-xs text-muted" title={review.engine}>
+          Depth {review.depth}{review.outdated && ", older rules"}
+        </span>
+      )}
       {STRONGER.map(([depth, name]) => {
         const done = !!review && !review.outdated && review.depth >= depth;
         return (

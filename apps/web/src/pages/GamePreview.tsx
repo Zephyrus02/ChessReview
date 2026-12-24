@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chessboard } from "react-chessboard";
 import { Link, useParams, useSearchParams } from "react-router";
 import { AnalyseControls } from "../components/AnalyseControls.tsx";
+import { Coach } from "../components/Coach.tsx";
 import { EvalBar } from "../components/EvalBar.tsx";
 import { EvalGraph } from "../components/EvalGraph.tsx";
 import { LabelBadge } from "../components/LabelBadge.tsx";
@@ -20,7 +21,6 @@ import { api, type Analysis, type GameDetail } from "../lib/api.ts";
 import { boardTheme } from "../lib/board.ts";
 import { parseTimeControl, timeSpent } from "../lib/clocks.ts";
 import { judge, search } from "../lib/engine.ts";
-import { LABEL_STYLE } from "../lib/labels.ts";
 import { toSan } from "../lib/lines.ts";
 import { material } from "../lib/material.ts";
 import { play, prepareSound, setSound, soundFor, soundOn } from "../lib/sound.ts";
@@ -37,10 +37,14 @@ export function GamePreview() {
 const LAST = { backgroundColor: "rgba(255, 255, 51, 0.45)" };
 const COLOR = { mine: "#f2a63b", theirs: "#e0453c", engine: "#5ab4e6", threat: "#a05ad6" };
 const VERDICT = {
-  works: { title: "The plan works", color: "#81b64c" },
-  "only-if": { title: "Works only if they cooperate", color: "#e8b53c" },
-  fails: { title: "The plan fails", color: "#e0453c" },
-  invalid: { title: "No plan to check", color: "#aaa398" },
+  works: { title: "The plan works", color: "#46751f" },
+  "only-if": { title: "Works only if they cooperate", color: "#8a6100" },
+  fails: { title: "The plan fails", color: "#b3261e" },
+  invalid: { title: "No plan to check", color: "#5c564d" },
+};
+const VERDICT_OF: Record<Label, string> = {
+  brilliant: "is brilliant", critical: "is critical", best: "is best", excellent: "is excellent", okay: "is okay",
+  inaccuracy: "is an inaccuracy", mistake: "is a mistake", blunder: "is a blunder", theory: "is a book move",
 };
 
 function Viewer({ game }: { game: GameDetail }) {
@@ -304,6 +308,10 @@ function Viewer({ game }: { game: GameDetail }) {
     retry: false,
   });
 
+  // The engine's continuation after the move on screen, on request.
+  const [followed, setFollowed] = useState<string | null>(null);
+  const followUp = followed === spot && judgement?.reply?.length ? judgement.reply : null;
+
   const targets = selected ? position.moves({ square: selected as Square, verbose: true }) : [];
   const squareStyles: Record<string, React.CSSProperties> = {};
   if (shownMove) squareStyles[shownMove.from] = squareStyles[shownMove.to] = LAST;
@@ -325,6 +333,7 @@ function Viewer({ game }: { game: GameDetail }) {
   if (threatUci && !arrows.some((a) => a.startSquare + a.endSquare === threatUci.slice(0, 4))) {
     arrows.push({ startSquare: threatUci.slice(0, 2), endSquare: threatUci.slice(2, 4), color: COLOR.threat });
   }
+  if (followUp) arrows.push({ startSquare: followUp[0]!.slice(0, 2), endSquare: followUp[0]!.slice(2, 4), color: COLOR.theirs });
   if (bestUci && !arrows.some((a) => a.startSquare + a.endSquare === bestUci.slice(0, 4))) {
     arrows.push({ startSquare: bestUci.slice(0, 2), endSquare: bestUci.slice(2, 4), color: COLOR.engine });
   }
@@ -385,7 +394,7 @@ function Viewer({ game }: { game: GameDetail }) {
   const analysing = !!analysis.data?.job && analysis.data.job.status !== "error";
   const showBar = !!review || !onGame;
   const problem = analysis.error?.message ?? start.error?.message ?? cancel.error?.message ?? studyError ?? engineError;
-  const tool = "btn-plain px-1 py-1.5 text-xs aria-pressed:bg-go-deep aria-pressed:text-white";
+  const tool = "btn-plain min-h-12 px-1.5 text-sm leading-tight aria-pressed:bg-go-deep aria-pressed:text-white";
 
   return (
     <div
@@ -456,12 +465,84 @@ function Viewer({ game }: { game: GameDetail }) {
           </p>
         </div>
 
-        <div className="flex flex-col gap-2 border-b border-line p-3">
+        <div className="shrink-0 border-b border-line px-3 py-2">
+          <Coach>
+            {planResult ? (
+              <div>
+                <p className="flex justify-between gap-2 text-base font-bold" style={{ color: VERDICT[planResult.verdict].color }}>
+                  {VERDICT[planResult.verdict].title}
+                  <button className="cursor-pointer text-ground/60" onClick={() => setPlan(null)} aria-label="Close the plan result">✕</button>
+                </p>
+                {planResult.line.length > 0 && <p className="text-ground/70">Tried: {planResult.line.join(" ")}</p>}
+                {planResult.notes.map((note) => <p key={note}>{note}</p>)}
+              </div>
+            ) : check.isPending ? (
+              <p>Checking your plan against their best replies…</p>
+            ) : retrying ? (
+              <p>Find a better move than the one played in the game.</p>
+            ) : comment && shownMove ? (
+              <div>
+                <p className="flex items-center gap-2">
+                  <LabelBadge label={comment.label} size={22} />
+                  <span className="min-w-0 flex-1 text-base leading-tight font-bold">{shownMove.san} {VERDICT_OF[comment.label]}</span>
+                  {evaluation && (
+                    <span className={`shrink-0 rounded border border-ground/15 px-1.5 text-xs font-bold tabular-nums ${evaluation.white >= 0.5 ? "bg-cream" : "bg-ground text-cream"}`}>
+                      {formatEval(evaluation)}
+                    </span>
+                  )}
+                </p>
+                <p className="mt-1">{comment.text}</p>
+              </div>
+            ) : lastTried ? (
+              <p>Rating {lastTried.san}…</p>
+            ) : (
+              <p>
+                {review ? "Step through the game, or drag a piece to try another move." : "I'm going through your game. Comments appear here shortly."}
+                <span className="hidden pointer-fine:inline"> Right-drag to draw your plan; hold Shift for their replies.</span>
+              </p>
+            )}
+            {showBest && best && !planResult && !position.isGameOver() && (
+              <p className="mt-1.5">
+                <span className="font-bold text-[#17648f]">Best here: {toSan(fen, best.moves.slice(0, 1))[0]}. </span>
+                {reasonFor(fen, best)}
+              </p>
+            )}
+            {threatsOn && (
+              <p className="mt-1.5 font-medium text-[#77399f]">
+                {position.inCheck() ? "The side to move is in check, so deal with that first."
+                  : threat.isFetching ? "Looking for threats…"
+                  : threat.data ? threat.data.text
+                  : "No immediate threat."}
+              </p>
+            )}
+            {followUp && <p className="mt-1.5 text-[#a8261f]">Follow-up: {toSan(fen, followUp.slice(0, 6)).join(" ")}</p>}
+            {showBest && !best && live.isFetching && <p className="mt-1.5 text-ground/70">Looking for the best move…</p>}
+            {comment && !planResult && !!judgement?.reply?.length && (
+              <button
+                className="mt-2 cursor-pointer rounded-lg bg-ground/8 px-3 py-1.5 font-semibold hover:bg-ground/15"
+                onClick={() => setFollowed(followUp ? null : spot)}
+              >
+                {followUp ? "Hide follow-up" : "Show follow-up"}
+              </button>
+            )}
+            {onGame && !retrying && ready && ply > 0 && ((ply - 1) % 2 === 0) === (game.color === "white") && (
+              <NoteBox
+                key={ply} note={study.notes?.[ply - 1]}
+                onSave={(note) => update((s) => {
+                  const { [ply - 1]: _old, ...notes } = s.notes ?? {};
+                  return { ...s, notes: note ? { ...notes, [ply - 1]: note } : notes };
+                })}
+              />
+            )}
+          </Coach>
+        </div>
+
+        <div className="flex flex-col gap-1.5 border-b border-line px-3 py-2">
           <AnalyseControls data={analysis.data} busy={start.isPending} onStart={start.mutate} onCancel={() => cancel.mutate()} />
           {problem && <p role="alert" className="text-sm text-loss">{problem}</p>}
           {review && <EvalGraph moves={review.moves} ply={ply} onSelect={(n) => { setPlaying(false); go(n); }} />}
           {myShare !== null && review && (
-            <p className="hidden text-xs text-muted tall:block">Players around {game.userRating} score {Math.round(myShare * 100)}% from your side of this position.</p>
+            <p className="hidden text-xs text-muted [@media(min-height:1100px)]:block">Players around {game.userRating} score {Math.round(myShare * 100)}% from your side of this position.</p>
           )}
           {moments.length > 0 && (
             <div className="flex items-center gap-2 text-sm">
@@ -475,7 +556,7 @@ function Viewer({ game }: { game: GameDetail }) {
           {showBest && lines.length > 0 && (
             <ul className="flex flex-col gap-1 text-xs">
               {lines.map((line, i) => (
-                <li key={i} className={`items-center gap-2 ${i ? "hidden tall:flex" : "flex"}`}>
+                <li key={i} className={`items-center gap-2 ${i ? "hidden [@media(min-height:1100px)]:flex" : "flex"}`}>
                   <span className={`w-12 shrink-0 rounded px-1 py-0.5 text-center font-bold tabular-nums ${line.white >= 0.5 ? "bg-cream text-ground" : "bg-ground text-cream"}`}>
                     {formatEval(line)}
                   </span>
@@ -483,12 +564,6 @@ function Viewer({ game }: { game: GameDetail }) {
                 </li>
               ))}
             </ul>
-          )}
-          {review && (
-            <p className="text-xs text-muted">
-              {onGame ? `Depth ${review.depth}, ${review.engine}` : "Your moves are rated by the browser engine"}
-              {review.outdated && ". Made with older rules"}
-            </p>
           )}
         </div>
 
@@ -524,77 +599,21 @@ function Viewer({ game }: { game: GameDetail }) {
           }}
         />
 
-        <div className="max-h-40 min-h-[4.5rem] shrink-0 overflow-y-auto border-t border-line px-4 py-2 text-sm" aria-live="polite">
-          {planResult ? (
-            <div>
-              <p className="flex justify-between gap-2 font-semibold" style={{ color: VERDICT[planResult.verdict].color }}>
-                {VERDICT[planResult.verdict].title}
-                <button className="cursor-pointer text-muted" onClick={() => setPlan(null)} aria-label="Close the plan result">✕</button>
-              </p>
-              {planResult.line.length > 0 && <p className="text-muted">Tried: {planResult.line.join(" ")}</p>}
-              {planResult.notes.map((note) => <p key={note}>{note}</p>)}
-            </div>
-          ) : check.isPending ? (
-            <p>Checking your plan against their best replies…</p>
-          ) : retrying ? (
-            <p>Find a better move than the one played in the game.</p>
-          ) : comment ? (
-            <p className="flex gap-2">
-              <LabelBadge label={comment.label} size={22} />
-              <span>
-                <span className="font-semibold" style={{ color: LABEL_STYLE[comment.label].color }}>{LABEL_STYLE[comment.label].name}. </span>
-                {comment.text}
-              </span>
-            </p>
-          ) : lastTried ? (
-            <p>Rating {lastTried.san}…</p>
-          ) : (
-            <p className="text-muted">
-              Drag or click a piece to try another move.
-              <span className="hidden pointer-fine:inline"> Right-drag to draw your plan; hold Shift for their replies.</span>
-            </p>
-          )}
-          {onGame && !retrying && ready && ply > 0 && ((ply - 1) % 2 === 0) === (game.color === "white") && (
-            <NoteBox
-              key={ply} note={study.notes?.[ply - 1]}
-              onSave={(note) => update((s) => {
-                const { [ply - 1]: _old, ...notes } = s.notes ?? {};
-                return { ...s, notes: note ? { ...notes, [ply - 1]: note } : notes };
-              })}
-            />
-          )}
-          {showBest && best && !planResult && !position.isGameOver() && (
-            <p className="mt-1 text-muted">
-              <span className="font-semibold" style={{ color: COLOR.engine }}>Best here: {toSan(fen, best.moves.slice(0, 1))[0]}. </span>
-              {reasonFor(fen, best)}
-            </p>
-          )}
-          {threatsOn && (
-            <p className="mt-1" style={{ color: "#c18cec" }}>
-              {position.inCheck() ? "The side to move is in check, so deal with that first."
-                : threat.isFetching ? "Looking for threats…"
-                : threat.data ? threat.data.text
-                : "No immediate threat."}
-            </p>
-          )}
-          {showBest && !best && live.isFetching && <p className="mt-1 text-muted">Looking for the best move…</p>}
-        </div>
-
         <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-line bg-panel p-2">
           <div className="mb-1.5 flex flex-wrap items-stretch gap-1.5 [&>button]:flex-auto">
-            {!onGame && <button className="btn py-1.5 text-xs" onClick={() => go(ply)}>Back to game</button>}
-            {canRetry && <button className={tool} onClick={() => { go(ply - 1); setRetrying(true); }}>Retry this move</button>}
-            <button className={tool} aria-pressed={showBest} onClick={toggleBest}>{showBest ? "Hide best move" : "Show best move"}</button>
-            <button className={tool} aria-pressed={threatsOn} onClick={() => setThreatsOn(!threatsOn)}>Show threats</button>
+            {!onGame && <button className="btn min-h-12 px-2" onClick={() => go(ply)}>Back</button>}
+            {canRetry && <button className={tool} onClick={() => { go(ply - 1); setRetrying(true); }}>Retry</button>}
+            <button className={tool} aria-pressed={showBest} onClick={toggleBest}>Best move</button>
+            <button className={tool} aria-pressed={threatsOn} onClick={() => setThreatsOn(!threatsOn)}>Threats</button>
             {(["mine", "theirs"] as const).map((kind) => (
               <button
                 key={kind} className={tool} aria-pressed={drawWith === kind}
                 onClick={() => { setDrawWith(drawWith === kind ? null : kind); setDrawFrom(null); setSelected(null); }}
               >
-                <span aria-hidden style={{ color: COLOR[kind] }}>➚ </span>{kind === "mine" ? "Draw plan" : "Draw replies"}
+                <span aria-hidden style={{ color: COLOR[kind] }}>➚ </span>{kind === "mine" ? "Plan" : "Replies"}
               </button>
             ))}
-            {planArrows.length > 0 && <button className={tool} disabled={check.isPending} onClick={() => check.mutate()}>Check my plan</button>}
+            {planArrows.length > 0 && <button className={tool} disabled={check.isPending} onClick={() => check.mutate()}>Check plan</button>}
             {drawing && (drawing.arrows.length > 0 || drawing.squares.length > 0) && <button className={tool} onClick={clearMarks}>Clear</button>}
           </div>
           <div className="grid grid-cols-7 gap-1.5">
