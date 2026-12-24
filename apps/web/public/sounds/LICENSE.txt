@@ -1,0 +1,3 @@
+Sounds: the "sfx" set from https://github.com/lichess-org/lila/tree/master/public/sound/sfx
+Author: Enigmahack (https://github.com/Enigmahack)
+Licence: GNU AGPL v3 or later (https://www.gnu.org/licenses/agpl-3.0.html). Files are unmodified apart from their names.

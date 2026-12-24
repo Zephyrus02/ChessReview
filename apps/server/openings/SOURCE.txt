@@ -1,0 +1,2 @@
+Opening names and moves from https://github.com/lichess-org/chess-openings
+Released by its authors into the public domain (CC0 1.0).

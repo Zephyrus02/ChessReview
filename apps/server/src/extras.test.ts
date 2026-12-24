@@ -1,0 +1,70 @@
+import { isStudy, pickMove, type Judgement, type RawLine } from "@chess/core";
+import { describe, expect, it } from "vitest";
+import { summarise, type GameRow, type ReviewedGame } from "./insights/insights.ts";
+import { weekly } from "./insights/weekly.ts";
+
+const DAY = 86_400;
+const NOW = 100 * DAY;
+
+const game = (id: number, daysAgo: number, outcome: "win" | "loss", rating = 600): GameRow => ({
+  id, accountId: 1, url: `g${id}`, endTime: NOW - daysAgo * DAY, timeClass: "rapid", timeControl: "600", rated: true,
+  color: "white", outcome, termination: outcome === "loss" ? "timeout" : "resigned", userRating: rating,
+  opponent: "x", opponentRating: 600, opening: null, pgn: '[Event "x"]\n\n1. e4 *',
+});
+const move = (label: Judgement["label"]): ReviewedGame["moves"][number] => ({
+  ply: 0, fen: "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", played: "e2e4", best: "e2e4", label,
+  lines: [{ cp: 0, mate: null, white: 0.5, moves: ["e2e4"] }], after: { cp: 0, mate: null, white: 0.5 },
+  pointsLost: 0, accuracy: 100, reply: [], motifs: [],
+});
+const review = (g: GameRow, accuracy: number, label: Judgement["label"]): ReviewedGame =>
+  ({ game: g, whiteAccuracy: accuracy, blackAccuracy: 50, moves: [move(label)] });
+
+describe("weekly report", () => {
+  const older = [1, 2, 3, 4, 5].map((id) => game(id, 10, "loss"));
+  const newer = [6, 7, 8, 9, 10].map((id) => game(id, 2, "win", 600 + id));
+  const reviewed = [...older.slice(0, 3).map((g) => review(g, 60, "blunder")), ...newer.slice(0, 3).map((g) => review(g, 80, "best"))];
+
+  it("says what improved since the week before", () => {
+    const report = weekly([...older, ...newer], reviewed, NOW);
+    expect(report.week).toMatchObject({ games: 5, score: 1, analysed: 3, accuracy: 80, errors: 0, ratingChange: 4 });
+    expect(report.before).toMatchObject({ games: 5, score: 0, accuracy: 60, errors: 1 });
+    expect(report.unanalysed).toBe(2);
+    expect(report.worse).toEqual([]);
+    expect(report.better).toContain("Accuracy rose from 60 to 80.");
+  });
+
+  it("does not compare a quiet week", () => {
+    const report = weekly(older, reviewed, NOW);
+    expect(report).toMatchObject({ better: [], worse: [], unanalysed: 0 });
+    expect(report.week.games).toBe(0);
+  });
+});
+
+describe("move notes", () => {
+  it("are checked on the way in and counted by reason", () => {
+    const note = { tag: "Rushing" as const, text: "" };
+    expect(isStudy({ variations: [], drawings: {}, notes: { "4": note } })).toBe(true);
+    expect(isStudy({ variations: [], drawings: {}, notes: { "4": { tag: "Because", text: "" } } })).toBe(false);
+    const g = game(1, 1, "loss");
+    const found = summarise([g], [{ ...review(g, 60, "blunder"), notes: { "0": note } }], 0);
+    expect(found.reasons).toEqual([{ name: "Rushing", moves: 1, errors: 1 }]);
+    expect(found.losses).toEqual([{ name: "timeout", games: 1 }]);
+  });
+});
+
+describe("sparring opponent", () => {
+  const lines: RawLine[] = [
+    { cp: 100, mate: null, moves: ["a"] },
+    { cp: -200, mate: null, moves: ["b"] },
+  ];
+  it("mostly plays the better move, and blunders more often when weaker", () => {
+    const share = (rating: number) =>
+      Array.from({ length: 1000 }, (_, i) => pickMove(lines, rating, i / 1000)).filter((m) => m === "b").length;
+    expect(pickMove(lines, 600, 0)).toBe("a");
+    expect(share(600)).toBeGreaterThan(share(1200));
+    expect(share(600)).toBeLessThan(500);
+  });
+  it("takes a mate in one", () => {
+    expect(pickMove([{ cp: null, mate: 1, moves: ["m"] }, { cp: 900, mate: null, moves: ["q"] }], 600, 0.99)).toBe("m");
+  });
+});

@@ -1,0 +1,34 @@
+{
+  "name": "chess-reviewer",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web \"npm run dev -w @chess/server\" \"npm run dev -w @chess/web\"",
+    "build": "npm run build -w @chess/web",
+    "start": "npm run start -w @chess/server",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:generate": "npm run db:generate -w @chess/server",
+    "bench": "npm run bench -w @chess/server",
+    "collect": "npm run collect -w @chess/server --",
+    "fit": "npm run fit -w @chess/server",
+    "puzzles": "npm run puzzles -w @chess/server"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "concurrently": "^10.1.0",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

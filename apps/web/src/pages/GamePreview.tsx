@@ -1,0 +1,623 @@
+import {
+  addMove, checkPlan, explainMove, findThreat, formatEval, keyMoments, parsePgn, positionId, reasonFor, scoreAtRating,
+  storedLines, toggleMark,
+  type ArrowKind, type Cursor, type Judgement, type Label, type PlanResult,
+} from "@chess/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Chess, type Square } from "chess.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Chessboard } from "react-chessboard";
+import { Link, useParams, useSearchParams } from "react-router";
+import { AnalyseControls } from "../components/AnalyseControls.tsx";
+import { EvalBar } from "../components/EvalBar.tsx";
+import { EvalGraph } from "../components/EvalGraph.tsx";
+import { LabelBadge } from "../components/LabelBadge.tsx";
+import { MoveList } from "../components/MoveList.tsx";
+import { NoteBox } from "../components/NoteBox.tsx";
+import { PlayerBar } from "../components/PlayerBar.tsx";
+import { ReviewSummary } from "../components/ReviewSummary.tsx";
+import { api, type Analysis, type GameDetail } from "../lib/api.ts";
+import { boardTheme } from "../lib/board.ts";
+import { parseTimeControl, timeSpent } from "../lib/clocks.ts";
+import { judge, search } from "../lib/engine.ts";
+import { LABEL_STYLE } from "../lib/labels.ts";
+import { toSan } from "../lib/lines.ts";
+import { material } from "../lib/material.ts";
+import { play, prepareSound, setSound, soundFor, soundOn } from "../lib/sound.ts";
+import { useStudy } from "../lib/useStudy.ts";
+
+export function GamePreview() {
+  const { id } = useParams();
+  const game = useQuery({ queryKey: ["game", id], queryFn: () => api<GameDetail>(`/games/${id}`) });
+  if (game.isPending) return <p className="text-muted">Loading…</p>;
+  if (game.error) return <p role="alert" className="text-loss">{game.error.message}</p>;
+  return <Viewer key={game.data.id} game={game.data} />;
+}
+
+const LAST = { backgroundColor: "rgba(255, 255, 51, 0.45)" };
+const COLOR = { mine: "#f2a63b", theirs: "#e0453c", engine: "#5ab4e6", threat: "#a05ad6" };
+const VERDICT = {
+  works: { title: "The plan works", color: "#81b64c" },
+  "only-if": { title: "Works only if they cooperate", color: "#e8b53c" },
+  fails: { title: "The plan fails", color: "#e0453c" },
+  invalid: { title: "No plan to check", color: "#aaa398" },
+};
+
+function Viewer({ game }: { game: GameDetail }) {
+  const { plies, startFen } = useMemo(() => parsePgn(game.pgn), [game.pgn]);
+  const spent = useMemo(() => timeSpent(plies.map((p) => p.clock), game.timeControl), [plies, game.timeControl]);
+  const { study, ready, update, error: studyError } = useStudy(game.id);
+
+  // Links from the insights page open a game at the move in question.
+  const [query] = useSearchParams();
+  const [ply, setPly] = useState(() => Math.max(0, Number(query.get("ply")) || 0));
+  const [cursor, setCursor] = useState<Cursor | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [flipped, setFlipped] = useState(game.color === "black");
+  const [playing, setPlaying] = useState(false);
+  const [sound, setSoundState] = useState(soundOn());
+  const [tab, setTab] = useState<"moves" | "summary">("moves");
+  const [drawWith, setDrawWith] = useState<ArrowKind | null>(null);
+  const [drawFrom, setDrawFrom] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // Saved review.
+  const queryClient = useQueryClient();
+  const key = ["analysis", game.id];
+  const analysis = useQuery({
+    queryKey: key,
+    queryFn: () => api<Analysis>(`/games/${game.id}/analysis`),
+    refetchInterval: (q) => (q.state.data?.job && q.state.data.job.status !== "error" ? 1000 : false),
+  });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: key });
+    void queryClient.invalidateQueries({ queryKey: ["games"] });
+  };
+  const start = useMutation({
+    mutationFn: (depth: number) => api(`/games/${game.id}/analysis`, "POST", { depth }),
+    onSuccess: refresh,
+  });
+  const cancel = useMutation({ mutationFn: () => api(`/games/${game.id}/analysis/job`, "DELETE"), onSuccess: refresh });
+  const review = analysis.data?.review ?? null;
+
+  // A game without a review gets a quick one as soon as it is opened, once per visit so that
+  // cancelling sticks. A game already waiting in a bulk run is moved to the front.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    const saved = analysis.data;
+    if (!saved || !analysis.isFetchedAfterMount || autoStarted.current) return;
+    autoStarted.current = true;
+    if (!saved.review && (!saved.job || saved.job.status === "queued")) start.mutate(14);
+  }, [analysis.data, analysis.isFetchedAfterMount]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The position on screen: in the game, or some way into a side line.
+  const variation = cursor ? study.variations[cursor.line] : undefined;
+  const base = variation ? variation.from : ply;
+  const baseFen = base ? plies[base - 1]!.fen : startFen;
+  const tried = useMemo(() => {
+    const chess = new Chess(baseFen);
+    return (variation?.moves.slice(0, cursor!.length) ?? []).map((uci) => {
+      const before = chess.fen();
+      const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      return { uci, san: move.san, from: move.from, to: move.to, before, fen: chess.fen() };
+    });
+  }, [baseFen, variation, cursor]);
+  const lastTried = tried.at(-1);
+  const onGame = !lastTried;
+  const shownMove = lastTried ?? plies[ply - 1];
+  const fen = shownMove?.fen ?? startFen;
+  const position = useMemo(() => new Chess(fen), [fen]);
+  const spot = positionId(fen);
+
+  const reset = () => {
+    setSelected(null);
+    setDrawFrom(null);
+    setRetrying(false);
+  };
+  const go = useCallback((n: number) => {
+    setPly(Math.max(0, Math.min(plies.length, n)));
+    setCursor(null);
+    reset();
+  }, [plies.length]);
+  const goSide = (next: Cursor) => {
+    setPly(study.variations[next.line]!.from);
+    setCursor(next);
+    setPlaying(false);
+    reset();
+  };
+
+  const forward = useCallback(() => {
+    if (cursor) {
+      const length = study.variations[cursor.line]?.moves.length ?? 0;
+      if (cursor.length < length) setCursor({ ...cursor, length: cursor.length + 1 });
+      return setPlaying(false);
+    }
+    if (ply >= plies.length) return setPlaying(false);
+    go(ply + 1);
+  }, [cursor, study, ply, plies, go]);
+
+  const back = () => {
+    reset();
+    if (cursor) setCursor(cursor.length > 1 ? { ...cursor, length: cursor.length - 1 } : null);
+    else go(ply - 1);
+  };
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setTimeout(forward, 900);
+    return () => clearTimeout(timer);
+  }, [playing, forward]);
+
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey) return;
+    const actions: Record<string, () => void> = {
+      ArrowLeft: back, ArrowRight: forward, Home: () => go(0), End: () => go(plies.length),
+      f: () => setFlipped((v) => !v), " ": () => setPlaying((v) => !v),
+    };
+    const action = actions[e.key];
+    // Space on a focused button should press that button.
+    if (!action || (e.key === " " && e.target instanceof HTMLButtonElement)) return;
+    e.preventDefault();
+    action();
+  };
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  /** Play a move of your own from the position on screen. Pawns promote to a queen. */
+  function tryMove(from: string, to: string): boolean {
+    if (!ready) return false;
+    const chess = new Chess(fen);
+    let move;
+    try {
+      move = chess.move({ from, to, promotion: "q" });
+    } catch {
+      return false; // not a legal move
+    }
+    reset();
+    setPlaying(false);
+    // Playing the game's own next move just follows the game.
+    if (!cursor && plies[ply]?.fen === chess.fen()) {
+      go(ply + 1);
+      return true;
+    }
+    const next = addMove(study.variations, cursor, ply, move.lan);
+    update((s) => ({ ...s, variations: next.variations }));
+    setCursor(next.cursor);
+    return true;
+  }
+
+  // Ratings for tried moves, worked out in the browser as they are visited.
+  const [rated, setRated] = useState<Record<string, Judgement>>({});
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const ratingKey = (before: string, uci: string) => `${positionId(before)} ${uci}`;
+  useEffect(() => {
+    // The move on screen first, then the rest of the saved side lines, one at a time.
+    type Waiting = { before: string; uci: string; previous?: string };
+    const gameMove = (at: number) => (at ? new Chess(at > 1 ? plies[at - 2]!.fen : startFen).move(plies[at - 1]!.san).lan : undefined);
+    const waiting: Waiting[] = lastTried
+      ? [{ before: lastTried.before, uci: lastTried.uci, previous: tried.at(-2)?.uci ?? gameMove(base) }]
+      : [];
+    for (const v of study.variations) {
+      const chess = new Chess(v.from ? plies[v.from - 1]!.fen : startFen);
+      for (const [i, uci] of v.moves.entries()) {
+        waiting.push({ before: chess.fen(), uci, previous: v.moves[i - 1] ?? gameMove(v.from) });
+        chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      }
+    }
+    const next = waiting.find((m) => !rated[ratingKey(m.before, m.uci)]);
+    if (!next || engineError) return;
+    let current = true;
+    judge(next.before, next.uci, next.previous).then(
+      (result) => current && setRated((all) => ({ ...all, [ratingKey(next.before, next.uci)]: result })),
+      (e: Error) => current && setEngineError(e.message),
+    );
+    return () => { current = false; };
+  }, [lastTried?.before, lastTried?.uci, study, rated, engineError]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const triedLabel = (line: number, index: number): Label | undefined => {
+    const v = study.variations[line]!;
+    const chess = new Chess(v.from ? plies[v.from - 1]!.fen : startFen);
+    for (const [i, uci] of v.moves.entries()) {
+      if (i === index) return rated[ratingKey(chess.fen(), uci)]?.label;
+      chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    }
+  };
+
+  const judgement: Judgement | undefined = lastTried
+    ? rated[ratingKey(lastTried.before, lastTried.uci)]
+    : review?.moves[ply - 1];
+
+  // Engine lines for the position on screen: from the saved review, or worked out on request.
+  const savedLines = onGame && review ? (review.moves[ply]?.lines ?? review.finalLines) : null;
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [alwaysShow, setAlwaysShow] = useState(true);
+  // Kept hidden while trying moves, so it does not give the answer away.
+  const showBest = onGame && !retrying && review ? alwaysShow : revealed === spot;
+  const live = useQuery({
+    queryKey: ["live", spot],
+    queryFn: async () => storedLines(await search(fen), fen),
+    enabled: showBest && !savedLines && !position.isGameOver(),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const lines = savedLines ?? live.data ?? [];
+  const best = lines[0];
+  const toggleBest = () => {
+    if (onGame && !retrying && review) setAlwaysShow(!alwaysShow);
+    else setRevealed(revealed === spot ? null : spot);
+  };
+
+  const evaluation = lastTried ? (judgement?.after ?? null) : review ? (judgement?.after ?? savedLines?.[0] ?? null) : null;
+
+  // Arrows and marked squares, kept per position.
+  const drawing = study.drawings[spot];
+  const mark = (from: string, to: string, kind: ArrowKind) => {
+    setPlan(null);
+    update((s) => ({ ...s, drawings: { ...s.drawings, [spot]: toggleMark(s.drawings[spot], from, to, kind) } }));
+  };
+  const clearMarks = () => {
+    setPlan(null);
+    update((s) => {
+      const { [spot]: _removed, ...drawings } = s.drawings;
+      return { ...s, drawings };
+    });
+  };
+  const rightStart = useRef<string | null>(null);
+
+  // Check my plan.
+  const [plan, setPlan] = useState<{ spot: string; result: PlanResult } | null>(null);
+  const planArrows = drawing?.arrows.filter((a) => a.kind === "mine") ?? [];
+  const check = useMutation({
+    mutationFn: async () => ({
+      spot,
+      result: await checkPlan(fen, planArrows, drawing?.arrows.filter((a) => a.kind === "theirs") ?? [], search),
+    }),
+    onSuccess: setPlan,
+    onError: (e: Error) => setEngineError(e.message),
+  });
+  const planResult = plan?.spot === spot ? plan.result : null;
+
+  const heard = useRef(fen);
+  useEffect(prepareSound, []);
+  // One sound whenever the position changes, however the user got there.
+  useEffect(() => {
+    if (heard.current === fen) return;
+    heard.current = fen;
+    if (!shownMove) return play("move");
+    play(soundFor(shownMove.san));
+    if (onGame && ply === plies.length) {
+      play(game.outcome === "win" ? "victory" : game.outcome === "loss" ? "defeat" : "draw", 0.6);
+    }
+  }, [fen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What the other side threatens here.
+  const [threatsOn, setThreatsOn] = useState(false);
+  const threat = useQuery({
+    queryKey: ["threat", spot],
+    queryFn: () => findThreat(fen, search),
+    enabled: threatsOn,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  const targets = selected ? position.moves({ square: selected as Square, verbose: true }) : [];
+  const squareStyles: Record<string, React.CSSProperties> = {};
+  if (shownMove) squareStyles[shownMove.from] = squareStyles[shownMove.to] = LAST;
+  if (selected) squareStyles[selected] = LAST;
+  for (const t of targets) {
+    squareStyles[t.to] = {
+      ...squareStyles[t.to],
+      backgroundImage: t.captured
+        ? "radial-gradient(circle, transparent 62%, rgba(0,0,0,.25) 64%)"
+        : "radial-gradient(circle, rgba(0,0,0,.25) 22%, transparent 24%)",
+    };
+  }
+  for (const square of drawing?.squares ?? []) squareStyles[square] = { ...squareStyles[square], boxShadow: "inset 0 0 0 100px rgba(235,97,80,.8)" };
+  if (drawFrom) squareStyles[drawFrom] = { ...squareStyles[drawFrom], boxShadow: `inset 0 0 0 4px ${COLOR[drawWith!]}` };
+
+  const arrows = (drawing?.arrows ?? []).map((a) => ({ startSquare: a.from, endSquare: a.to, color: COLOR[a.kind] }));
+  const bestUci = showBest ? best?.moves[0] : undefined;
+  const threatUci = threatsOn ? threat.data?.uci : undefined;
+  if (threatUci && !arrows.some((a) => a.startSquare + a.endSquare === threatUci.slice(0, 4))) {
+    arrows.push({ startSquare: threatUci.slice(0, 2), endSquare: threatUci.slice(2, 4), color: COLOR.threat });
+  }
+  if (bestUci && !arrows.some((a) => a.startSquare + a.endSquare === bestUci.slice(0, 4))) {
+    arrows.push({ startSquare: bestUci.slice(0, 2), endSquare: bestUci.slice(2, 4), color: COLOR.engine });
+  }
+
+  const { takenByWhite, takenByBlack, lead } = material(fen);
+  const startClock = parseTimeControl(game.timeControl)?.base ?? null;
+  const clockFor = (side: 0 | 1) => {
+    for (let i = ply - 1; i >= 0; i--) if (i % 2 === side) return plies[i]!.clock ?? startClock;
+    return startClock;
+  };
+  const me = { name: game.username, rating: game.userRating };
+  const them = { name: game.opponent, rating: game.opponentRating };
+  const bar = (white: boolean) => (
+    <PlayerBar
+      {...(white === (game.color === "white") ? me : them)}
+      captured={white ? takenByWhite : takenByBlack}
+      lead={white ? lead : -lead}
+      clock={clockFor(white ? 0 : 1)}
+      toMove={position.turn() === (white ? "w" : "b")}
+    />
+  );
+
+  const comment = judgement && shownMove
+    ? { label: judgement.label, text: explainMove(judgement, game.color, base + tried.length - 1) }
+    : null;
+
+  // A short tour of the moves that decided the game.
+  const moments = useMemo(() => (review ? keyMoments(review.moves) : []), [review]);
+  const moment = onGame ? moments.indexOf(ply - 1) : -1;
+  const toMoment = (step: 1 | -1) => {
+    const next = step > 0 ? moments.find((m) => m + 1 > ply) ?? moments[0] : [...moments].reverse().find((m) => m + 1 < ply) ?? moments.at(-1);
+    if (next === undefined) return;
+    setPlaying(false);
+    setTab("moves");
+    go(next + 1);
+  };
+
+  const cp = evaluation?.cp;
+  const atRating = cp != null ? scoreAtRating(cp, game.userRating) : null;
+  const myShare = atRating === null ? null : game.color === "white" ? atRating : 1 - atRating;
+
+  // The badge sits on the corner of the square the piece moved to.
+  let badge: React.CSSProperties | null = null;
+  if (judgement && shownMove) {
+    const file = shownMove.to.charCodeAt(0) - 97;
+    const rank = Number(shownMove.to[1]) - 1;
+    badge = { left: `${((flipped ? 7 - file : file) + 1) * 12.5}%`, top: `${(flipped ? rank : 7 - rank) * 12.5}%` };
+  }
+
+  /** Jump to this side's next move with the label, going round to the start. */
+  const find = (label: Label, white: boolean) => {
+    const matches = review!.moves.filter((m) => m.label === label && (m.fen.split(" ")[1] === "w") === white);
+    const next = matches.find((m) => m.ply + 1 > ply) ?? matches[0];
+    if (next) go(next.ply + 1);
+  };
+
+  const canRetry = onGame && !retrying && comment && ["inaccuracy", "mistake", "blunder"].includes(comment.label);
+  const analysing = !!analysis.data?.job && analysis.data.job.status !== "error";
+  const showBar = !!review || !onGame;
+  const problem = analysis.error?.message ?? start.error?.message ?? cancel.error?.message ?? studyError ?? engineError;
+  const tool = "btn-plain px-1 py-1.5 text-xs aria-pressed:bg-go-deep aria-pressed:text-white";
+
+  return (
+    <div
+      className="grid grid-cols-1 gap-4 lg:grid-cols-[auto_minmax(22rem,34rem)] lg:justify-center"
+      // The board is as large as the window height allows, leaving room for the panel.
+      style={{ "--board": "min(100dvh - 11.75rem, 100vw - 29rem)" } as React.CSSProperties}
+    >
+      <div className="mx-auto w-full min-w-0 self-start lg:w-[calc(max(var(--board),20rem)+2.25rem)]">
+        {bar(flipped)}
+        <div className="flex gap-2">
+          {/* The space is kept when there is no evaluation, so the board does not jump. */}
+          <div className={`flex ${showBar ? "" : "invisible"}`}><EvalBar value={evaluation} flipped={flipped} /></div>
+          <div className="relative min-w-0 flex-1 self-start" onContextMenu={(e) => e.preventDefault()}>
+            <Chessboard
+              options={{
+                ...boardTheme,
+                position: fen,
+                boardOrientation: flipped ? "black" : "white",
+                squareStyles,
+                arrows,
+                allowDrawingArrows: false, // arrows are drawn below, so they can be saved
+                allowDragging: !drawWith,
+                onSquareMouseDown: ({ square }, e) => { if (e.button === 2) rightStart.current = square; },
+                onSquareMouseUp: ({ square }, e) => {
+                  if (e.button !== 2 || !rightStart.current) return;
+                  mark(rightStart.current, square, e.shiftKey || e.ctrlKey ? "theirs" : "mine");
+                  rightStart.current = null;
+                },
+                onPieceDrop: ({ sourceSquare, targetSquare }) => !!targetSquare && tryMove(sourceSquare, targetSquare),
+                onPieceDrag: ({ square }) => setSelected(square),
+                onSquareClick: ({ square }) => {
+                  if (drawWith) {
+                    if (!drawFrom) return setDrawFrom(square);
+                    mark(drawFrom, square, drawWith);
+                    return setDrawFrom(null);
+                  }
+                  if (selected && targets.some((t) => t.to === square)) tryMove(selected, square);
+                  else setSelected(position.get(square as Square)?.color === position.turn() ? square : null);
+                },
+              }}
+            />
+            {badge && judgement && (
+              <span className="pointer-events-none absolute z-20 -translate-1/2" style={badge}>
+                <LabelBadge label={judgement.label} size={28} />
+              </span>
+            )}
+          </div>
+        </div>
+        {bar(!flipped)}
+      </div>
+
+      {/* h-0 with min-h-full: exactly as tall as the board column, with the move list filling it. */}
+      <aside className="flex min-w-0 flex-col overflow-x-hidden overflow-y-auto rounded-2xl bg-panel lg:h-0 lg:min-h-full">
+        <div className="border-b border-line px-4 py-2 tall:py-3">
+          <div className="flex gap-3 text-sm text-muted">
+            <Link to="/" className="mr-auto hover:text-ink">‹ All games</Link>
+            <Link to={`/games/${game.id}/guess`} className="underline hover:text-ink">Guess my moves</Link>
+            {!position.isGameOver() && (
+              <Link to={`/play?${new URLSearchParams({ fen, game: String(game.id), rating: String(game.userRating) })}`} className="underline hover:text-ink">
+                Play from here
+              </Link>
+            )}
+          </div>
+          <h1 className="truncate text-base font-bold tall:mt-1 tall:text-xl">{game.opening ?? "Unknown opening"}</h1>
+          <p className="hidden text-sm text-muted tall:block">
+            {new Date(game.endTime * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}, {game.timeClass}.{" "}
+            <a className="underline hover:text-ink" href={game.url} target="_blank" rel="noreferrer">Open on Chess.com</a>
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2 border-b border-line p-3">
+          <AnalyseControls data={analysis.data} busy={start.isPending} onStart={start.mutate} onCancel={() => cancel.mutate()} />
+          {problem && <p role="alert" className="text-sm text-loss">{problem}</p>}
+          {review && <EvalGraph moves={review.moves} ply={ply} onSelect={(n) => { setPlaying(false); go(n); }} />}
+          {myShare !== null && review && (
+            <p className="hidden text-xs text-muted tall:block">Players around {game.userRating} score {Math.round(myShare * 100)}% from your side of this position.</p>
+          )}
+          {moments.length > 0 && (
+            <div className="flex items-center gap-2 text-sm">
+              <button className="btn-plain py-1" onClick={() => toMoment(-1)} aria-label="Previous key moment">‹</button>
+              <button className="btn-plain flex-1 py-1" onClick={() => toMoment(1)}>
+                {moment >= 0 ? `Key moment ${moment + 1} of ${moments.length}` : `Show key moments (${moments.length})`}
+              </button>
+              <button className="btn-plain py-1" onClick={() => toMoment(1)} aria-label="Next key moment">›</button>
+            </div>
+          )}
+          {showBest && lines.length > 0 && (
+            <ul className="flex flex-col gap-1 text-xs">
+              {lines.map((line, i) => (
+                <li key={i} className={`items-center gap-2 ${i ? "hidden tall:flex" : "flex"}`}>
+                  <span className={`w-12 shrink-0 rounded px-1 py-0.5 text-center font-bold tabular-nums ${line.white >= 0.5 ? "bg-cream text-ground" : "bg-ground text-cream"}`}>
+                    {formatEval(line)}
+                  </span>
+                  <span className="truncate text-muted">{toSan(fen, line.moves).join(" ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {review && (
+            <p className="text-xs text-muted">
+              {onGame ? `Depth ${review.depth}, ${review.engine}` : "Your moves are rated by the browser engine"}
+              {review.outdated && ". Made with older rules"}
+            </p>
+          )}
+        </div>
+
+        {review && (
+          <div className="grid grid-cols-2 gap-1 px-2 pt-2" role="tablist">
+            {(["moves", "summary"] as const).map((name) => (
+              <button
+                key={name} role="tab" aria-selected={tab === name} onClick={() => setTab(name)}
+                className="cursor-pointer rounded-md py-1 text-sm font-semibold text-muted capitalize hover:text-ink aria-selected:bg-raised aria-selected:text-ink"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+        {review && tab === "summary" && (
+          <div className="px-3 py-2 lg:min-h-48 lg:flex-1 lg:overflow-y-auto">
+            <ReviewSummary
+              review={review} onFind={find}
+              white={game.color === "white" ? game.username : game.opponent}
+              black={game.color === "black" ? game.username : game.opponent}
+            />
+          </div>
+        )}
+        <MoveList
+          plies={plies} startFen={startFen} spent={spent} labels={review?.moves.map((m) => m.label) ?? []}
+          variations={study.variations} triedLabel={triedLabel} ply={ply} cursor={cursor}
+          hidden={!!review && tab === "summary"}
+          onPly={(n) => { setPlaying(false); go(n); }} onCursor={goSide}
+          onDelete={(line) => {
+            go(ply);
+            update((s) => ({ ...s, variations: s.variations.filter((_, i) => i !== line) }));
+          }}
+        />
+
+        <div className="max-h-40 min-h-[4.5rem] shrink-0 overflow-y-auto border-t border-line px-4 py-2 text-sm" aria-live="polite">
+          {planResult ? (
+            <div>
+              <p className="flex justify-between gap-2 font-semibold" style={{ color: VERDICT[planResult.verdict].color }}>
+                {VERDICT[planResult.verdict].title}
+                <button className="cursor-pointer text-muted" onClick={() => setPlan(null)} aria-label="Close the plan result">✕</button>
+              </p>
+              {planResult.line.length > 0 && <p className="text-muted">Tried: {planResult.line.join(" ")}</p>}
+              {planResult.notes.map((note) => <p key={note}>{note}</p>)}
+            </div>
+          ) : check.isPending ? (
+            <p>Checking your plan against their best replies…</p>
+          ) : retrying ? (
+            <p>Find a better move than the one played in the game.</p>
+          ) : comment ? (
+            <p className="flex gap-2">
+              <LabelBadge label={comment.label} size={22} />
+              <span>
+                <span className="font-semibold" style={{ color: LABEL_STYLE[comment.label].color }}>{LABEL_STYLE[comment.label].name}. </span>
+                {comment.text}
+              </span>
+            </p>
+          ) : lastTried ? (
+            <p>Rating {lastTried.san}…</p>
+          ) : (
+            <p className="text-muted">
+              Drag or click a piece to try another move.
+              <span className="hidden pointer-fine:inline"> Right-drag to draw your plan; hold Shift for their replies.</span>
+            </p>
+          )}
+          {onGame && !retrying && ready && ply > 0 && ((ply - 1) % 2 === 0) === (game.color === "white") && (
+            <NoteBox
+              key={ply} note={study.notes?.[ply - 1]}
+              onSave={(note) => update((s) => {
+                const { [ply - 1]: _old, ...notes } = s.notes ?? {};
+                return { ...s, notes: note ? { ...notes, [ply - 1]: note } : notes };
+              })}
+            />
+          )}
+          {showBest && best && !planResult && !position.isGameOver() && (
+            <p className="mt-1 text-muted">
+              <span className="font-semibold" style={{ color: COLOR.engine }}>Best here: {toSan(fen, best.moves.slice(0, 1))[0]}. </span>
+              {reasonFor(fen, best)}
+            </p>
+          )}
+          {threatsOn && (
+            <p className="mt-1" style={{ color: "#c18cec" }}>
+              {position.inCheck() ? "The side to move is in check, so deal with that first."
+                : threat.isFetching ? "Looking for threats…"
+                : threat.data ? threat.data.text
+                : "No immediate threat."}
+            </p>
+          )}
+          {showBest && !best && live.isFetching && <p className="mt-1 text-muted">Looking for the best move…</p>}
+        </div>
+
+        <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-line bg-panel p-2">
+          <div className="mb-1.5 flex flex-wrap items-stretch gap-1.5 [&>button]:flex-auto">
+            {!onGame && <button className="btn py-1.5 text-xs" onClick={() => go(ply)}>Back to game</button>}
+            {canRetry && <button className={tool} onClick={() => { go(ply - 1); setRetrying(true); }}>Retry this move</button>}
+            <button className={tool} aria-pressed={showBest} onClick={toggleBest}>{showBest ? "Hide best move" : "Show best move"}</button>
+            <button className={tool} aria-pressed={threatsOn} onClick={() => setThreatsOn(!threatsOn)}>Show threats</button>
+            {(["mine", "theirs"] as const).map((kind) => (
+              <button
+                key={kind} className={tool} aria-pressed={drawWith === kind}
+                onClick={() => { setDrawWith(drawWith === kind ? null : kind); setDrawFrom(null); setSelected(null); }}
+              >
+                <span aria-hidden style={{ color: COLOR[kind] }}>➚ </span>{kind === "mine" ? "Draw plan" : "Draw replies"}
+              </button>
+            ))}
+            {planArrows.length > 0 && <button className={tool} disabled={check.isPending} onClick={() => check.mutate()}>Check my plan</button>}
+            {drawing && (drawing.arrows.length > 0 || drawing.squares.length > 0) && <button className={tool} onClick={clearMarks}>Clear</button>}
+          </div>
+          <div className="grid grid-cols-7 gap-1.5">
+            <button className="btn-plain px-0" onClick={() => go(0)} aria-label="First move" title="First move (Home)">⏮</button>
+            <button className="btn-plain px-0" onClick={back} aria-label="Previous move" title="Previous move (←)">◀</button>
+            <button
+              className="btn px-0" title="Play (space)" aria-label={playing ? "Pause" : "Play"}
+              onClick={() => { if (!playing && (cursor || ply === plies.length)) go(0); setPlaying(!playing); }}
+            >
+              {playing ? "❚❚" : "▶"}
+            </button>
+            <button className="btn-plain px-0" onClick={forward} aria-label="Next move" title="Next move (→)">▶︎|</button>
+            <button className="btn-plain px-0" onClick={() => go(plies.length)} aria-label="Last move" title="Last move (End)">⏭</button>
+            <button className="btn-plain px-0" onClick={() => setFlipped(!flipped)} aria-label="Flip board" title="Flip board (f)">⇅</button>
+            <button
+              className="btn-plain px-0" aria-pressed={sound} aria-label="Sound" title={sound ? "Sound on" : "Sound off"}
+              onClick={() => { setSound(!sound); setSoundState(!sound); if (!sound) play("move"); }}
+            >
+              {sound ? "🔊" : "🔇"}
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}

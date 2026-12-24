@@ -1,0 +1,2 @@
+Stockfish.js 19 (lite, single-threaded), GPL-3.0, unmodified.
+Source: https://github.com/nmrugg/stockfish.js (release v19.0.2). Licence text: Copying.txt.

@@ -1,0 +1,1 @@
+ALTER TABLE `chess_account` ADD `opponent` integer DEFAULT false NOT NULL;

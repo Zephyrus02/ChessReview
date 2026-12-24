@@ -1,0 +1,39 @@
+@import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/figtree";
+
+@custom-variant tall (@media (min-height: 860px));
+
+@theme {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --color-ground: #211f1c;
+  --color-panel: #2d2a26;
+  --color-raised: #3a3631;
+  --color-line: #46413b;
+  --color-ink: #f1eee6;
+  --color-muted: #aaa398;
+  --color-board: #739552;
+  --color-cream: #ebecd0;
+  --color-go: #81b64c;
+  --color-go-deep: #5d8a35;
+  --color-loss: #e8736a;
+}
+
+body { @apply bg-ground text-ink font-sans antialiased; }
+h1, h2, h3 { @apply font-display; }
+:focus-visible { outline: 2px solid var(--color-cream); outline-offset: 2px; }
+
+@utility field {
+  @apply rounded-lg border border-line bg-ground px-3 py-2.5 text-sm placeholder:text-muted/70;
+}
+@utility btn {
+  @apply cursor-pointer rounded-lg bg-go-deep px-4 py-2.5 text-sm font-bold text-white shadow-[0_3px_0_#3f6022] transition-[filter,translate] hover:brightness-110 active:translate-y-[2px] active:shadow-[0_1px_0_#3f6022] disabled:cursor-default disabled:opacity-50;
+}
+@utility btn-plain {
+  @apply cursor-pointer rounded-lg bg-raised px-3 py-2 text-sm font-semibold transition-colors hover:bg-line disabled:cursor-default disabled:opacity-40;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
