@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +29,12 @@ export const config = {
   secret: process.env.BETTER_AUTH_SECRET,
   databasePath: process.env.DATABASE_PATH ?? resolve(ROOT, "data/chess.db"),
   puzzlePath: process.env.PUZZLE_PATH ?? resolve(dirname(process.env.DATABASE_PATH ?? resolve(ROOT, "data/chess.db")), "puzzles.db"),
+  /** Set ALLOW_SIGNUP=false once everyone who should have a login has one. */
+  allowSignup: process.env.ALLOW_SIGNUP !== "false",
+  /** Behind a reverse proxy, take the visitor's address from the header it sets. */
+  trustProxy: process.env.TRUST_PROXY === "true",
+  engineWorkers: Number(process.env.ENGINE_WORKERS) || Math.max(1, availableParallelism() - 2),
+  backupPath: process.env.BACKUP_PATH ?? resolve(dirname(process.env.DATABASE_PATH ?? resolve(ROOT, "data/chess.db")), "backups"),
   stockfishPath: process.env.STOCKFISH_PATH ?? "stockfish",
 };
 

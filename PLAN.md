@@ -1,7 +1,8 @@
 # Chess Game Reviewer: Build Plan
 
-Drafted 2026-12-23. Status (2026-12-24): phases 0 to 8 built and tested locally.
-Docker and CI files are written but not yet run. Next: phase 9 (ship).
+Drafted 2026-12-23. Status (2026-12-24): phases 0 to 9 built; not yet hosted anywhere.
+The Docker image and HTTPS setup were tested locally; CI steps passed in an Ubuntu container
+but the workflow has not run on GitHub. 
 Phase 5 calibration (`npm run fit`, 2,700 random and 360 reviewed games):
 - Real results give a much flatter curve than Chess.com's accuracy implies (at 600, +3
   pawns scores about 63%). It is shown in the review as information, not used for labels.

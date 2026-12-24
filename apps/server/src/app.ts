@@ -11,10 +11,12 @@ import { db } from "./db/index.ts";
 import { apiRoutes, sessionUserId } from "./routes/api.ts";
 
 export async function buildApp() {
-  const app = Fastify({ logger: true });
+  const app = Fastify({ logger: true, trustProxy: config.trustProxy });
 
-  // Needed later for the multithreaded browser engine.
   app.addHook("onSend", async (_request, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "same-origin");
     reply.header("Cross-Origin-Opener-Policy", "same-origin");
     reply.header("Cross-Origin-Embedder-Policy", "require-corp");
   });
@@ -24,10 +26,12 @@ export async function buildApp() {
     url: "/api/auth/*",
     async handler(request, reply) {
       const url = new URL(request.url, config.baseUrl);
+      const headers = fromNodeHeaders(request.headers);
+      headers.set("x-client-ip", request.ip);
       const response = await auth.handler(
         new Request(url, {
           method: request.method,
-          headers: fromNodeHeaders(request.headers),
+          headers,
           ...(request.body ? { body: JSON.stringify(request.body) } : {}),
         }),
       );
@@ -40,6 +44,9 @@ export async function buildApp() {
       return reply.send(response.body ? await response.text() : null);
     },
   });
+
+  /** Open to anyone: whether the app is up, and whether new logins can be made. */
+  app.get("/api/health", async () => ({ ok: true, signup: config.allowSignup }));
 
   await relabelOutdated(db);
   const queue = createQueue(db);

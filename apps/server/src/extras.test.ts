@@ -1,5 +1,10 @@
 import { isStudy, pickMove, type Judgement, type RawLine } from "@chess/core";
+import Database from "better-sqlite3";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { backup } from "./backup.ts";
 import { summarise, type GameRow, type ReviewedGame } from "./insights/insights.ts";
 import { weekly } from "./insights/weekly.ts";
 
@@ -18,6 +23,24 @@ const move = (label: Judgement["label"]): ReviewedGame["moves"][number] => ({
 });
 const review = (g: GameRow, accuracy: number, label: Judgement["label"]): ReviewedGame =>
   ({ game: g, whiteAccuracy: accuracy, blackAccuracy: 50, moves: [move(label)] });
+
+describe("backups", () => {
+  it("copies the database and keeps the newest seven", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "chess-backup-"));
+    const source = join(folder, "live.db");
+    const live = new Database(source);
+    live.exec("create table t (n integer); insert into t values (42)");
+    for (let day = 1; day <= 9; day++) await backup(source, join(folder, "copies"), new Date(Date.UTC(2026, 0, day)));
+    const kept = readdirSync(join(folder, "copies")).sort();
+    expect(kept).toHaveLength(7);
+    expect(kept[0]).toBe("chess-2026-01-03.db");
+    const copy = new Database(join(folder, "copies", kept.at(-1)!), { readonly: true });
+    expect(copy.prepare("select n from t").get()).toEqual({ n: 42 });
+    copy.close();
+    live.close();
+    rmSync(folder, { recursive: true });
+  });
+});
 
 describe("weekly report", () => {
   const older = [1, 2, 3, 4, 5].map((id) => game(id, 10, "loss"));

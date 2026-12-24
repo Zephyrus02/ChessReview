@@ -42,6 +42,10 @@ export function Login() {
   const [signingUp, setSigningUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [canSignUp, setCanSignUp] = useState(true);
+  useEffect(() => {
+    fetch("/api/health").then((r) => r.json()).then((h: { signup: boolean }) => setCanSignUp(h.signup), () => {});
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -72,9 +76,11 @@ export function Login() {
         />
         {error && <p role="alert" className="text-sm text-loss">{error}</p>}
         <button className="btn" disabled={busy}>{signingUp ? "Sign up" : "Log in"}</button>
-        <button type="button" className="cursor-pointer text-sm text-muted hover:text-ink" onClick={() => setSigningUp(!signingUp)}>
-          {signingUp ? "I already have an account" : "Create an account"}
-        </button>
+        {canSignUp && (
+          <button type="button" className="cursor-pointer text-sm text-muted hover:text-ink" onClick={() => setSigningUp(!signingUp)}>
+            {signingUp ? "I already have an account" : "Create an account"}
+          </button>
+        )}
       </form>
     </div>
   );

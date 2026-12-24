@@ -2,5 +2,6 @@ node_modules
 dist
 .env
 data/*.db*
+data/backups/
 .DS_Store
 data/calibration/

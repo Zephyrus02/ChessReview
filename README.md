@@ -16,9 +16,6 @@ on first run; the database is `data/chess.db`.
     npm run typecheck
     npm run bench        # engine speed; `npm run bench -- 16` for another depth
 
-## Run with Docker (not yet tested)
-    docker compose up --build    # http://localhost:3001; needs BETTER_AUTH_SECRET in .env
-
 ## Analysis
 Opening a game starts a quick analysis by itself. "Standard analysis" and "Deep analysis" go further.
 To review many at once, use "Analyse latest" on the home page.
@@ -38,7 +35,7 @@ your browser, so its scores can differ a little from the saved review.
 ## Training
 Run `npm run puzzles` once. It streams the Lichess puzzle database (CC0, about 310 MB, which
 took a quarter of an hour here) and keeps about 71,000 puzzles in `data/puzzles.db`. In Docker:
-`docker compose exec app npm run puzzles` (untested).
+`docker compose exec app npm run puzzles`.
 
 Sets are chosen from your repeated mistakes. Puzzles come from other players' games.
 
@@ -47,6 +44,35 @@ Sets are chosen from your repeated mistakes. Puzzles come from other players' ga
   play the position against the engine, and you can note why you played a move.
 - Insights starts with a weekly report.
 - Opponents looks up someone's public games. Use it before a game, never during one.
+
+## Running it with Docker
+Put `BETTER_AUTH_SECRET=` followed by a long random value in `.env`, then:
+
+    docker compose up -d --build      # http://localhost:3001
+
+The image uses Stockfish 17.1 (Debian's package). All data is in the `chess-data` volume.
+
+## Putting it online
+On a server with Docker, a domain name pointing at it, and ports 80 and 443 open:
+
+    DOMAIN=chess.example.com APP_URL=https://chess.example.com TRUST_PROXY=true \
+      docker compose --profile https up -d --build
+
+Keep those three settings in `.env` so later commands use them too. Create your login, then add
+`ALLOW_SIGNUP=false` and run the command again so nobody else can sign up. There is no password
+reset, so keep the password somewhere safe.
+
+Analysis uses all processor cores but two; `ENGINE_WORKERS` changes that. Allow about 100 MB of
+memory per worker on top of the app itself.
+
+## Backups
+In production the database is copied to `backups/` beside it once a day, keeping seven. These are
+on the same disk, so copy them elsewhere too:
+
+    docker compose cp app:/data/backups ./chess-backups
+
+To restore, stop the app, replace `chess.db` with a copy, delete `chess.db-wal` and
+`chess.db-shm`, and start it again. On a Mac, `npm run backup` makes a copy on demand.
 
 ## Known limits
 - Labels have not been compared move by move with Chess.com, so some will differ.

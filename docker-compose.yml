@@ -1,10 +1,28 @@
 services:
   app:
     build: .
+    restart: unless-stopped
     ports: ["127.0.0.1:3001:3001"]
     environment:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env}
       APP_URL: ${APP_URL:-http://localhost:3001}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ENGINE_WORKERS: ${ENGINE_WORKERS:-}
     volumes: ["chess-data:/data"]
+
+  # HTTPS with a certificate fetched automatically. On a server with a domain name:
+  #   DOMAIN=chess.example.com APP_URL=https://chess.example.com TRUST_PROXY=true \
+  #   docker compose --profile https up -d
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN:-localhost}", "--to", "app:3001"]
+    volumes: ["caddy-data:/data"]
+    depends_on: [app]
+
 volumes:
   chess-data:
+  caddy-data:

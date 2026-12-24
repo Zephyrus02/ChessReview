@@ -1,5 +1,4 @@
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { cpus } from "node:os";
 import { config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { game, job } from "../db/schema.ts";
@@ -10,7 +9,6 @@ import { saveReview } from "./save.ts";
 export const DEPTHS = [14, 16, 18];
 
 /** Several one-thread engines searching different positions are far quicker than one with many threads. */
-const WORKERS = Math.max(1, cpus().length - 2);
 
 async function startEngine() {
   const engine = new Engine(config.stockfishPath);
@@ -49,7 +47,7 @@ export function createQueue(db: Db, createEngine: () => Promise<Engine> = startE
       const target = db.select().from(game).where(eq(game.id, current.gameId)).get();
       if (!target) return;
       db.update(job).set({ status: "running" }).where(mine).run();
-      engines = await Promise.all(Array.from({ length: WORKERS }, createEngine));
+      engines = await Promise.all(Array.from({ length: config.engineWorkers }, createEngine));
       const engineName = engines[0]!.name;
       const shared = { db, engineName, pgn: target.pgn, depth: current.depth };
       // A cancelled or deleted job has no row left to update.

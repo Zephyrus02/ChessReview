@@ -19,7 +19,8 @@
     "bench": "npm run bench -w @chess/server",
     "collect": "npm run collect -w @chess/server --",
     "fit": "npm run fit -w @chess/server",
-    "puzzles": "npm run puzzles -w @chess/server"
+    "puzzles": "npm run puzzles -w @chess/server",
+    "backup": "npm run backup -w @chess/server"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

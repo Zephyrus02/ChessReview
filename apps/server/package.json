@@ -10,7 +10,8 @@
     "bench": "tsx src/engine/bench.ts",
     "collect": "tsx src/calibration/collect.ts",
     "fit": "tsx src/calibration/fit.ts",
-    "puzzles": "tsx src/training/build.ts"
+    "puzzles": "tsx src/training/build.ts",
+    "backup": "tsx src/backup-now.ts"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.31",
