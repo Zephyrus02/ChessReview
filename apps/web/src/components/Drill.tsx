@@ -1,9 +1,10 @@
 import { explainMove, expectedPoints, type TrainingItem } from "@chess/core";
 import { Chess, type Square } from "chess.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Chessboard } from "react-chessboard";
 import { judge, search } from "../lib/engine.ts";
 import { play, soundFor } from "../lib/sound.ts";
+import { BoardPage } from "./BoardPage.tsx";
 
 const PROMPT = {
   solve: "Find the best move.",
@@ -33,7 +34,17 @@ interface Result {
   text: string;
 }
 
-export function Drill({ item, onDone, onNext, last }: { item: TrainingItem; onDone: (solved: boolean) => void; onNext: () => void; last: boolean }) {
+interface Props {
+  item: TrainingItem;
+  onDone: (solved: boolean) => void;
+  onNext: () => void;
+  last: boolean;
+  /** Shown above and below the puzzle, in the panel beside the board. */
+  header: ReactNode;
+  footer: ReactNode;
+}
+
+export function Drill({ item, onDone, onNext, last, header, footer }: Props) {
   const [{ fen, lastMove }, setBoard] = useState(() => ({ fen: start(item).fen, lastMove: start(item).last }));
   // The side you play is fixed at the start; in "convert" the engine may move first.
   const [color] = useState<"w" | "b">(() => {
@@ -176,8 +187,8 @@ export function Drill({ item, onDone, onNext, last }: { item: TrainingItem; onDo
   for (const t of targets) squares[t] = { ...squares[t], backgroundImage: "radial-gradient(rgba(0,0,0,.28) 18%, transparent 20%)" };
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,34rem)_1fr]">
-      <div className="self-start">
+    <BoardPage
+      board={
         <Chessboard
           options={{
             position: fen,
@@ -194,24 +205,25 @@ export function Drill({ item, onDone, onNext, last }: { item: TrainingItem; onDo
             },
           }}
         />
+      }
+    >
+      {header}
+      <div className="rounded-2xl bg-panel p-5">
+        <p className="text-lg font-semibold">{color === "w" ? "White" : "Black"} to play. {PROMPT[item.kind]}</p>
+        {item.repeat && <p className="text-sm text-muted">One you missed before.</p>}
+        {left !== null && !result && <p className="mt-2 font-display text-3xl font-bold tabular-nums">{left} s</p>}
+        {item.kind === "convert" && !result && <p className="mt-2 text-sm text-muted">{made} of {CONVERT_MOVES} moves played</p>}
+        {busy && !result && <p className="mt-2 text-sm text-muted">Thinking…</p>}
       </div>
-      <div className="flex flex-col gap-4">
-        <div className="rounded-2xl bg-panel p-5">
-          <p className="text-lg font-semibold">{color === "w" ? "White" : "Black"} to play. {PROMPT[item.kind]}</p>
-          {item.repeat && <p className="text-sm text-muted">One you missed before.</p>}
-          {left !== null && !result && <p className="mt-2 font-display text-3xl font-bold tabular-nums">{left} s</p>}
-          {item.kind === "convert" && !result && <p className="mt-2 text-sm text-muted">{made} of {CONVERT_MOVES} moves played</p>}
-          {busy && !result && <p className="mt-2 text-sm text-muted">Thinking…</p>}
+      {result && (
+        <div className="rounded-2xl bg-panel p-5" aria-live="polite">
+          <p className={`text-xl font-bold ${result.solved ? "text-go" : "text-loss"}`}>{result.solved ? "Solved" : "Not this time"}</p>
+          <p className="mt-1">{result.text}</p>
+          {item.why && <p className="mt-3 text-sm text-muted">Why you got this one: {item.why}</p>}
+          <button className="btn mt-4" onClick={onNext} autoFocus>{last ? "Finish set" : "Next puzzle"}</button>
         </div>
-        {result && (
-          <div className="rounded-2xl bg-panel p-5" aria-live="polite">
-            <p className={`text-xl font-bold ${result.solved ? "text-go" : "text-loss"}`}>{result.solved ? "Solved" : "Not this time"}</p>
-            <p className="mt-1">{result.text}</p>
-            {item.why && <p className="mt-3 text-sm text-muted">Why you got this one: {item.why}</p>}
-            <button className="btn mt-4" onClick={onNext} autoFocus>{last ? "Finish set" : "Next puzzle"}</button>
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+      {footer}
+    </BoardPage>
   );
 }

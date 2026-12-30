@@ -9,6 +9,7 @@ export * from "./plan.ts";
 export * from "./study.ts";
 export * from "./tactics.ts";
 export * from "./explain.ts";
+export * from "./detail.ts";
 export * from "./insight.ts";
 export * from "./insightTypes.ts";
 export * from "./training.ts";

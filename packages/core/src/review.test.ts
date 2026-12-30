@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeMove, expectedPoints, formatEval, gameAccuracy, labelFor, moveAccuracy } from "./review.ts";
+import { describeMove, expectedPoints, formatEval, gameAccuracy, gameRating, labelFor, moveAccuracy } from "./review.ts";
 
 describe("labels", () => {
   it("follows the published bands", () => {
@@ -7,6 +7,20 @@ describe("labels", () => {
       ["best", "excellent", "okay", "inaccuracy", "mistake", "blunder"],
     );
     expect(labelFor(0.03, true)).toBe("best");
+  });
+});
+
+describe("game rating", () => {
+  it("moves from the player's rating with their accuracy", () => {
+    // 68 is about the usual accuracy at 600.
+    expect(gameRating(68, 600, 30)).toBe(600);
+    expect(gameRating(85, 600, 30)).toBe(900);
+    expect(gameRating(50, 600, 30)).toBe(250);
+    expect(gameRating(0, 400, 30)).toBe(100);
+  });
+  it("is left out for very short games", () => {
+    expect(gameRating(90, 600, 9)).toBeNull();
+    expect(gameRating(null, 600, 30)).toBeNull();
   });
 });
 

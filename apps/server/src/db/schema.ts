@@ -47,6 +47,8 @@ export const archive = sqliteTable(
     accountId: integer("account_id").notNull().references(() => chessAccount.id, { onDelete: "cascade" }),
     url: text("url").notNull(),
     etag: text("etag"),
+    /** Fetched after the month was over, so it can never gain another game. */
+    complete: integer("complete", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.accountId, t.url] })],
 );

@@ -4,6 +4,7 @@ import { Chess } from "chess.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { LabelBadge } from "../components/LabelBadge.tsx";
+import { BoardPage } from "../components/BoardPage.tsx";
 import { PlayBoard } from "../components/PlayBoard.tsx";
 import { api, type Analysis, type GameDetail, type ReviewMove } from "../lib/api.ts";
 import { judge } from "../lib/engine.ts";
@@ -94,16 +95,16 @@ function Rounds({ game, moves }: { game: GameDetail; moves: ReviewMove[] }) {
   const judged = guess?.judged;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,34rem)_1fr]">
-      <div className="self-start">
+    <BoardPage
+      board={
         <PlayBoard
           fen={shown?.fen() ?? round.fen} orientation={game.color} movable={!guess}
           lastMove={guess ? guess.uci : lastBefore && lastBefore.from + lastBefore.to} onMove={choose}
           arrows={judged && round.best !== guess!.uci
             ? [{ startSquare: round.best.slice(0, 2), endSquare: round.best.slice(2, 4), color: "#5ab4e6" }] : []}
         />
-      </div>
-      <div className="flex flex-col gap-4">
+      }
+    >
         <Link to={`/games/${game.id}`} className="text-sm text-muted hover:text-ink">‹ Back to the review</Link>
         <div className="rounded-2xl bg-panel p-5">
           <h1 className="text-2xl font-bold">Guess the move</h1>
@@ -131,7 +132,6 @@ function Rounds({ game, moves }: { game: GameDetail; moves: ReviewMove[] }) {
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </BoardPage>
   );
 }

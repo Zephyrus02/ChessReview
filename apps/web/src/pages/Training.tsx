@@ -54,11 +54,30 @@ export function Training() {
   };
   const finished = at !== null && at >= d.items.length;
 
+  // During a set the board gets the room, so the heading moves into the panel beside it.
+  if (item) {
+    return (
+      <Drill
+        key={item.id + item.kind} item={item} onDone={done} onNext={() => setAt(at! + 1)} last={at! + 1 === d.items.length}
+        header={
+          <div>
+            <h1 className="text-2xl font-bold">Training</h1>
+            <p className="text-muted">
+              Puzzle level {level}. Puzzle {at! + 1} of {d.items.length}, {score.filter(Boolean).length} solved.
+            </p>
+            {failed && <p role="alert" className="text-sm text-loss">{failed}</p>}
+          </div>
+        }
+        footer={<button className="btn-plain self-start" onClick={restart}>Leave this set</button>}
+      />
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="mx-auto flex w-full max-w-[70rem] flex-col gap-5 py-4">
       <AccountHeading title="Training" {...chosen} />
       <p className="text-muted">
-        Puzzle level {level}. {item ? `Puzzle ${at! + 1} of ${d.items.length}, ${score.filter(Boolean).length} solved.` : ""}
+        Puzzle level {level}.
       </p>
       {failed && <p role="alert" className="text-sm text-loss">{failed}</p>}
 
@@ -67,11 +86,6 @@ export function Training() {
           <p className="font-semibold">The puzzle collection is not set up yet.</p>
           <p className="text-muted">In the project folder, run <code className="rounded bg-ground px-1.5">npm run puzzles</code> once, then reload.</p>
         </div>
-      ) : item ? (
-        <>
-          <Drill key={item.id + item.kind} item={item} onDone={done} onNext={() => setAt(at! + 1)} last={at! + 1 === d.items.length} />
-          <button className="btn-plain self-start" onClick={restart}>Leave this set</button>
-        </>
       ) : finished ? (
         <div className="rounded-2xl bg-panel p-6">
           <p className="font-display text-3xl font-bold">{score.filter(Boolean).length} of {d.items.length} solved</p>

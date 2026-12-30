@@ -1,4 +1,4 @@
-import { LABELS, type Label } from "@chess/core";
+import { gameRating, LABELS, type Label } from "@chess/core";
 import type { Analysis } from "../lib/api.ts";
 import { LABEL_STYLE } from "../lib/labels.ts";
 import { LabelBadge } from "./LabelBadge.tsx";
@@ -7,10 +7,12 @@ interface Props {
   review: NonNullable<Analysis["review"]>;
   white: string;
   black: string;
+  whiteRating: number;
+  blackRating: number;
   onFind: (label: Label, white: boolean) => void;
 }
 
-export function ReviewSummary({ review, white, black, onFind }: Props) {
+export function ReviewSummary({ review, white, black, whiteRating, blackRating, onFind }: Props) {
   const count = (label: Label, isWhite: boolean) =>
     review.moves.filter((m) => m.label === label && (m.fen.split(" ")[1] === "w") === isWhite).length;
   const score = (value: number | null) => (
@@ -18,7 +20,13 @@ export function ReviewSummary({ review, white, black, onFind }: Props) {
       {value === null ? "–" : value.toFixed(1)}
     </span>
   );
+  const ownMoves = (isWhite: boolean) => review.moves.filter((m) => (m.fen.split(" ")[1] === "w") === isWhite).length;
+  const ratings = [
+    gameRating(review.whiteAccuracy, whiteRating, ownMoves(true)),
+    gameRating(review.blackAccuracy, blackRating, ownMoves(false)),
+  ];
   return (
+    <>
     <table className="w-full text-sm">
       <thead>
         <tr>
@@ -28,6 +36,17 @@ export function ReviewSummary({ review, white, black, onFind }: Props) {
         </tr>
       </thead>
       <tbody>
+        <tr className="border-t border-line">
+          <th className="py-2 text-left font-medium">Game rating</th>
+          {ratings.map((value, i) => (
+            <td key={i} className="py-2 text-center">
+              <span className="inline-block rounded-md border border-line bg-raised px-3 py-1 font-display text-lg font-bold tabular-nums">
+                {value ?? "–"}
+              </span>
+              <span className="block pt-0.5 text-xs text-muted">rated {i === 0 ? whiteRating : blackRating}</span>
+            </td>
+          ))}
+        </tr>
         {LABELS.map((label) => (
           <tr key={label} className="border-t border-line">
             <th className="py-1 text-left font-medium">
@@ -51,5 +70,11 @@ export function ReviewSummary({ review, white, black, onFind }: Props) {
         ))}
       </tbody>
     </table>
+    <p className="mt-2 text-xs text-muted">
+      {ratings.every((r) => r === null)
+        ? "This game is too short for a game rating."
+        : "Game rating is a rough estimate of how strongly each side played this one game, from their rating and accuracy. It is not Chess.com's figure."}
+    </p>
+    </>
   );
 }

@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { backup } from "./backup.ts";
+import { syncAccount } from "./chesscom/sync.ts";
+import { openDatabase } from "./db/index.ts";
+import { chessAccount, user } from "./db/schema.ts";
 import { summarise, type GameRow, type ReviewedGame } from "./insights/insights.ts";
 import { weekly } from "./insights/weekly.ts";
 
@@ -23,6 +26,42 @@ const move = (label: Judgement["label"]): ReviewedGame["moves"][number] => ({
 });
 const review = (g: GameRow, accuracy: number, label: Judgement["label"]): ReviewedGame =>
   ({ game: g, whiteAccuracy: accuracy, blackAccuracy: 50, moves: [move(label)] });
+
+describe("importing again", () => {
+  const month = (m: string) => `https://api.chess.com/pub/player/alice/games/2026/${m}`;
+  const at = (m: number, d: number) => Date.UTC(2026, m - 1, d) / 1000;
+
+  it("asks only for months that could hold new games", async () => {
+    const db = openDatabase(":memory:");
+    db.insert(user).values({ id: "u", name: "u", email: "u@example.test" }).run();
+    db.insert(chessAccount).values({ id: 1, userId: "u", username: "alice" }).run();
+    let months = ["01", "02", "03"];
+    let broken = "";
+    let asked: string[] = [];
+    const get = (async (url: string) => {
+      if (url.endsWith("/archives")) return { data: { archives: months.map(month) }, etag: null };
+      if (url === broken) throw new Error("timed out");
+      asked.push(url.slice(-2));
+      return { data: { games: [] }, etag: "e" };
+    }) as Parameters<typeof syncAccount>[2];
+    const run = async (now: number) => {
+      asked = [];
+      await syncAccount(db, { id: 1, username: "alice" }, get, undefined, now);
+      return asked;
+    };
+
+    // Stopped part way: the finished month that did arrive is not fetched again.
+    broken = month("01");
+    expect(await run(at(3, 10))).toEqual(["03", "02"]);
+    broken = "";
+    expect(await run(at(3, 11))).toEqual(["03", "01"]);
+    expect(await run(at(3, 12))).toEqual(["03"]);
+    // March was saved while still running, so it is checked once more after it ends.
+    months = ["01", "02", "03", "04"];
+    expect(await run(at(4, 5))).toEqual(["04", "03"]);
+    expect(await run(at(4, 6))).toEqual(["04"]);
+  });
+});
 
 describe("backups", () => {
   it("copies the database and keeps the newest seven", async () => {

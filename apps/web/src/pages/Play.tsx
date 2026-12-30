@@ -2,6 +2,7 @@ import { expectedPoints, pickMove } from "@chess/core";
 import { Chess } from "chess.js";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
+import { BoardPage } from "../components/BoardPage.tsx";
 import { PlayBoard } from "../components/PlayBoard.tsx";
 import { candidates, search } from "../lib/engine.ts";
 import { play, prepareSound, soundFor } from "../lib/sound.ts";
@@ -76,14 +77,14 @@ function Board({ startFen, rating, back }: { startFen: string; rating: number; b
   };
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,34rem)_1fr]">
-      <div className="self-start">
+    <BoardPage
+      board={
         <PlayBoard
           fen={fen} orientation={mine === "w" ? "white" : "black"} lastMove={moves.at(-1)}
           movable={!chess.isGameOver() && chess.turn() === mine} onMove={add}
         />
-      </div>
-      <div className="flex flex-col gap-4">
+      }
+    >
         <Link to={back} className="text-sm text-muted hover:text-ink">‹ Back</Link>
         <div className="rounded-2xl bg-panel p-5">
           <h1 className="text-2xl font-bold">Play it out</h1>
@@ -106,7 +107,6 @@ function Board({ startFen, rating, back }: { startFen: string; rating: number; b
           </div>
         </div>
         {sans.length > 0 && <p className="rounded-2xl bg-panel p-4 text-sm leading-relaxed">{sans.join(" ")}</p>}
-      </div>
-    </div>
+    </BoardPage>
   );
 }

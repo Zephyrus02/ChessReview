@@ -81,6 +81,9 @@ free to use (CC0). Replace that file to use another picture you have the right t
 ## Known limits
 - Labels have not been compared move by move with Chess.com, so some will differ.
 - Accuracy was fitted to Chess.com's scores but still differs by about 8 points on average.
+- The game rating is this app's own estimate from the player's rating and accuracy, not
+  Chess.com's formula. It is fitted on players rated mostly 400 to 1300, and since each accuracy
+  point is worth about 19 rating points, treat differences of 100 to 200 as noise.
 - Linking a username does not prove it is yours; Chess.com game data is public.
 - No email verification or password reset. Add these before putting it online.
 - Chess variants are not imported.

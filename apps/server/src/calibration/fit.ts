@@ -1,6 +1,6 @@
 /**
  * Fits "winning chance" to real results by rating, and checks accuracy scores against
- * Chess.com's. Run after `npm run collect`.  Usage: npm run fit
+ * Chess.com's, and fits the game rating. Run after `npm run collect`.  Usage: npm run fit
  */
 import { gameAccuracy, moveAccuracy } from "@chess/core";
 import { Chess } from "chess.js";
@@ -153,3 +153,17 @@ for (const k of [0.0015, 0.002, 0.0025, 0.003, 0.00368208, 0.0045, 0.0055, 0.007
   });
   console.log(k.toFixed(5), (error / n).toFixed(2).padStart(12), (bias / n).toFixed(2).padStart(15));
 }
+
+// 3. Game rating: the accuracy that is usual at each rating, and how many rating points
+// one point of accuracy is worth (the ratio of the two spreads).
+const sides = games
+  .filter((g) => g.accuracies && (g.moves.match(/\d+\. /g)?.length ?? 0) >= 10)
+  .flatMap((g) => [[g.whiteRating, g.accuracies!.white], [g.blackRating, g.accuracies!.black]] as const);
+const average = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+const ratings = sides.map(([r]) => r);
+const found = sides.map(([, a]) => a);
+const [r0, a0] = [average(ratings), average(found)];
+const ratingVariance = average(ratings.map((r) => (r - r0) ** 2));
+const gain = average(sides.map(([r, a]) => (r - r0) * (a - a0))) / ratingVariance;
+const perPoint = Math.sqrt(ratingVariance / average(found.map((a) => (a - a0) ** 2)));
+console.log(`usual accuracy = ${(a0 - gain * r0).toFixed(2)} + ${gain.toFixed(5)} * rating; ${perPoint.toFixed(1)} rating points per accuracy point`);

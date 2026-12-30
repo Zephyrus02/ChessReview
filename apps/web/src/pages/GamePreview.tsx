@@ -1,5 +1,5 @@
 import {
-  addMove, checkPlan, explainMove, findThreat, formatEval, keyMoments, parsePgn, positionId, reasonFor, scoreAtRating,
+  addMove, checkPlan, explainInDetail, explainMove, findThreat, formatEval, keyMoments, parsePgn, positionId, reasonFor, scoreAtRating,
   storedLines, toggleMark,
   type ArrowKind, type Cursor, type Judgement, type Label, type PlanResult,
 } from "@chess/core";
@@ -113,10 +113,14 @@ function Viewer({ game }: { game: GameDetail }) {
   const position = useMemo(() => new Chess(fen), [fen]);
   const spot = positionId(fen);
 
+  // The follow-up being played out: where it starts, and how many of its moves are on the board.
+  const [replay, setReplay] = useState<{ spot: string; step: number } | null>(null);
+
   const reset = () => {
     setSelected(null);
     setDrawFrom(null);
     setRetrying(false);
+    setReplay(null);
   };
   const go = useCallback((n: number) => {
     setPly(Math.max(0, Math.min(plies.length, n)));
@@ -308,9 +312,39 @@ function Viewer({ game }: { game: GameDetail }) {
     retry: false,
   });
 
+  // The long explanation takes over the lower part of the panel until it is closed.
+  const [explaining, setExplaining] = useState(false);
+
   // The engine's continuation after the move on screen, on request.
   const [followed, setFollowed] = useState<string | null>(null);
   const followUp = followed === spot && judgement?.reply?.length ? judgement.reply : null;
+
+  // Playing it moves the pieces on the board only: the comment and the game stay where they are.
+  const line = useMemo(() => {
+    if (!followUp) return [];
+    const chess = new Chess(fen);
+    return followUp.slice(0, 6).map((uci) => {
+      const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      return { san: move.san, from: move.from, to: move.to, fen: chess.fen() };
+    });
+  }, [fen, followUp]);
+  const step = replay?.spot === spot && line.length ? replay.step : null;
+  const previewMove = step ? line[step - 1] : undefined;
+  const boardFen = previewMove?.fen ?? fen;
+  useEffect(() => {
+    if (step === null || step >= line.length) return;
+    const timer = setTimeout(() => {
+      play(soundFor(line[step]!.san));
+      setReplay({ spot, step: step + 1 });
+    }, step ? 1000 : 400);
+    return () => clearTimeout(timer);
+  }, [step, line, spot]);
+  const playFollowUp = () => {
+    setPlaying(false);
+    setSelected(null);
+    setDrawFrom(null);
+    setReplay({ spot, step: 0 });
+  };
 
   const targets = selected ? position.moves({ square: selected as Square, verbose: true }) : [];
   const squareStyles: Record<string, React.CSSProperties> = {};
@@ -390,10 +424,15 @@ function Viewer({ game }: { game: GameDetail }) {
     if (next) go(next.ply + 1);
   };
 
+  const detail = explaining && comment && judgement && !retrying && !planResult
+    ? explainInDetail(judgement, game.color, base + tried.length - 1, onGame ? spent[ply - 1] : null)
+    : null;
+
   const canRetry = onGame && !retrying && comment && ["inaccuracy", "mistake", "blunder"].includes(comment.label);
   const analysing = !!analysis.data?.job && analysis.data.job.status !== "error";
   const showBar = !!review || !onGame;
   const problem = analysis.error?.message ?? start.error?.message ?? cancel.error?.message ?? studyError ?? engineError;
+  const bubbleButton = "cursor-pointer rounded-lg px-3 py-1.5 font-semibold";
   const tool = "btn-plain min-h-12 px-1.5 text-sm leading-tight aria-pressed:bg-go-deep aria-pressed:text-white";
 
   return (
@@ -411,21 +450,22 @@ function Viewer({ game }: { game: GameDetail }) {
             <Chessboard
               options={{
                 ...boardTheme,
-                position: fen,
+                position: boardFen,
                 boardOrientation: flipped ? "black" : "white",
-                squareStyles,
-                arrows,
+                squareStyles: step === null ? squareStyles : previewMove ? { [previewMove.from]: LAST, [previewMove.to]: LAST } : {},
+                arrows: step === null ? arrows : [],
                 allowDrawingArrows: false, // arrows are drawn below, so they can be saved
-                allowDragging: !drawWith,
+                allowDragging: !drawWith && step === null,
                 onSquareMouseDown: ({ square }, e) => { if (e.button === 2) rightStart.current = square; },
                 onSquareMouseUp: ({ square }, e) => {
-                  if (e.button !== 2 || !rightStart.current) return;
+                  if (e.button !== 2 || !rightStart.current || step !== null) return;
                   mark(rightStart.current, square, e.shiftKey || e.ctrlKey ? "theirs" : "mine");
                   rightStart.current = null;
                 },
                 onPieceDrop: ({ sourceSquare, targetSquare }) => !!targetSquare && tryMove(sourceSquare, targetSquare),
                 onPieceDrag: ({ square }) => setSelected(square),
                 onSquareClick: ({ square }) => {
+                  if (step !== null) return;
                   if (drawWith) {
                     if (!drawFrom) return setDrawFrom(square);
                     mark(drawFrom, square, drawWith);
@@ -436,7 +476,7 @@ function Viewer({ game }: { game: GameDetail }) {
                 },
               }}
             />
-            {badge && judgement && (
+            {badge && judgement && step === null && (
               <span className="pointer-events-none absolute z-20 -translate-1/2" style={badge}>
                 <LabelBadge label={judgement.label} size={28} />
               </span>
@@ -466,7 +506,42 @@ function Viewer({ game }: { game: GameDetail }) {
         </div>
 
         <div className="shrink-0 border-b border-line px-3 py-2">
-          <Coach>
+          <Coach
+            actions={comment && !planResult && !retrying && (
+              <>
+                {followUp && (
+                  <p className="w-full text-[#a8261f]">
+                    Follow-up:{" "}
+                    {line.map((move, i) => (
+                      <span key={i} className={step === i + 1 ? "rounded bg-[#a8261f] px-1 font-bold text-white" : undefined}>{move.san} </span>
+                    ))}
+                  </p>
+                )}
+                {followUp && (
+                  <button className={`${bubbleButton} bg-go text-white hover:bg-go-deep`} onClick={step !== null && step < line.length ? () => setReplay(null) : playFollowUp}>
+                    {step === null ? "▶ Play follow-up" : step < line.length ? "■ Stop" : "↻ Play again"}
+                  </button>
+                )}
+                {step !== null && step === line.length && (
+                  <button className={`${bubbleButton} bg-ground/8 hover:bg-ground/15`} onClick={() => setReplay(null)}>Back to position</button>
+                )}
+                {!!judgement?.reply?.length && (
+                  <button
+                    className={`${bubbleButton} bg-ground/8 hover:bg-ground/15`}
+                    onClick={() => { setReplay(null); setFollowed(followUp ? null : spot); }}
+                  >
+                    {followUp ? "Hide follow-up" : "Show follow-up"}
+                  </button>
+                )}
+                <button
+                  className={`${bubbleButton} bg-ground/8 hover:bg-ground/15 aria-pressed:bg-ground aria-pressed:text-white`}
+                  aria-pressed={explaining} onClick={() => setExplaining(!explaining)}
+                >
+                  Explain
+                </button>
+              </>
+            )}
+          >
             {planResult ? (
               <div>
                 <p className="flex justify-between gap-2 text-base font-bold" style={{ color: VERDICT[planResult.verdict].color }}>
@@ -515,16 +590,7 @@ function Viewer({ game }: { game: GameDetail }) {
                   : "No immediate threat."}
               </p>
             )}
-            {followUp && <p className="mt-1.5 text-[#a8261f]">Follow-up: {toSan(fen, followUp.slice(0, 6)).join(" ")}</p>}
             {showBest && !best && live.isFetching && <p className="mt-1.5 text-ground/70">Looking for the best move…</p>}
-            {comment && !planResult && !!judgement?.reply?.length && (
-              <button
-                className="mt-2 cursor-pointer rounded-lg bg-ground/8 px-3 py-1.5 font-semibold hover:bg-ground/15"
-                onClick={() => setFollowed(followUp ? null : spot)}
-              >
-                {followUp ? "Hide follow-up" : "Show follow-up"}
-              </button>
-            )}
             {onGame && !retrying && ready && ply > 0 && ((ply - 1) % 2 === 0) === (game.color === "white") && (
               <NoteBox
                 key={ply} note={study.notes?.[ply - 1]}
@@ -537,7 +603,25 @@ function Viewer({ game }: { game: GameDetail }) {
           </Coach>
         </div>
 
-        <div className="flex flex-col gap-1.5 border-b border-line px-3 py-2">
+        {detail && (
+          // Keyed by position, so a new move starts at the top.
+          <section key={spot} aria-label="Detailed explanation" className="min-h-60 flex-1 overflow-y-auto px-4 py-3 text-sm lg:min-h-0">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold">{shownMove!.san} in detail</h2>
+              <button className="btn-plain py-1" onClick={() => setExplaining(false)}>Close</button>
+            </div>
+            {detail.map((section) => (
+              <div key={section.title} className="mt-3">
+                <h3 className="font-semibold">{section.title}</h3>
+                <ul className="mt-1 flex flex-col gap-1 text-muted">
+                  {section.points.map((point) => <li key={point}>{point}</li>)}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
+
+        <div className={`flex-col gap-1.5 border-b border-line px-3 py-2 ${detail ? "hidden" : "flex"}`}>
           <AnalyseControls data={analysis.data} busy={start.isPending} onStart={start.mutate} onCancel={() => cancel.mutate()} />
           {problem && <p role="alert" className="text-sm text-loss">{problem}</p>}
           {review && <EvalGraph moves={review.moves} ply={ply} onSelect={(n) => { setPlaying(false); go(n); }} />}
@@ -567,7 +651,7 @@ function Viewer({ game }: { game: GameDetail }) {
           )}
         </div>
 
-        {review && (
+        {review && !detail && (
           <div className="grid grid-cols-2 gap-1 px-2 pt-2" role="tablist">
             {(["moves", "summary"] as const).map((name) => (
               <button
@@ -579,19 +663,21 @@ function Viewer({ game }: { game: GameDetail }) {
             ))}
           </div>
         )}
-        {review && tab === "summary" && (
+        {review && tab === "summary" && !detail && (
           <div className="px-3 py-2 lg:min-h-48 lg:flex-1 lg:overflow-y-auto">
             <ReviewSummary
               review={review} onFind={find}
               white={game.color === "white" ? game.username : game.opponent}
               black={game.color === "black" ? game.username : game.opponent}
+              whiteRating={game.color === "white" ? game.userRating : game.opponentRating}
+              blackRating={game.color === "black" ? game.userRating : game.opponentRating}
             />
           </div>
         )}
         <MoveList
           plies={plies} startFen={startFen} spent={spent} labels={review?.moves.map((m) => m.label) ?? []}
           variations={study.variations} triedLabel={triedLabel} ply={ply} cursor={cursor}
-          hidden={!!review && tab === "summary"}
+          hidden={!!detail || (!!review && tab === "summary")}
           onPly={(n) => { setPlaying(false); go(n); }} onCursor={goSide}
           onDelete={(line) => {
             go(ply);

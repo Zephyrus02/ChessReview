@@ -1,0 +1,1 @@
+ALTER TABLE `archive` ADD `complete` integer DEFAULT false NOT NULL;

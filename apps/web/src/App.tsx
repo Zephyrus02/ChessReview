@@ -14,8 +14,12 @@ import { Login } from "./pages/Login.tsx";
 export function App() {
   const { data: session, isPending } = authClient.useSession();
   const queryClient = useQueryClient();
-  // The review screen uses the whole window; lists read better when narrower.
-  const width = useMatch("/games/:id") ? "max-w-[112rem]" : "max-w-6xl";
+  // Screens built around a large board get the whole window; lists read better when narrower.
+  const review = useMatch("/games/:id");
+  const guess = useMatch("/games/:id/guess");
+  const sparring = useMatch("/play");
+  const training = useMatch("/training");
+  const width = review || guess || sparring || training ? "max-w-[112rem]" : "max-w-6xl";
 
   if (isPending) return <p className="p-8 text-muted">Loading…</p>;
   if (!session) return <Login />;

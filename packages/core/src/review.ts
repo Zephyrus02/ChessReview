@@ -48,6 +48,18 @@ export function gameAccuracy(moves: number[]): number | null {
   return (mean + harmonic) / 2;
 }
 
+/**
+ * An estimate of how strong one side played in a single game. It starts from the player's
+ * rating and moves with how far their accuracy was from what is usual at that rating.
+ * The numbers are fitted on 6,194 sides of Chess.com-reviewed games rated mostly 400 to
+ * 1300 (npm run fit). This is not Chess.com's formula. Null for very short games.
+ */
+export function gameRating(accuracy: number | null, rating: number, ownMoves: number): number | null {
+  if (accuracy === null || ownMoves < 10) return null;
+  const usual = 61.68 + 0.01052 * rating;
+  return Math.max(100, Math.min(3000, Math.round((rating + 18.7 * (accuracy - usual)) / 50) * 50));
+}
+
 /** An evaluation from White's side, ready to show. */
 export interface Evaluation extends Score {
   /** White's winning chance, 0 to 1. */

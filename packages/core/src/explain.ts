@@ -12,7 +12,7 @@ interface Tactic {
 }
 
 /** What a move does to the other side. `whose` owns the pieces on the receiving end. */
-function tactic(before: string, move: Move, line: string[], whose: string): Tactic | null {
+export function tactic(before: string, move: Move, line: string[], whose: string): Tactic | null {
   const chess = new Chess(move.after);
   if (chess.isCheckmate()) return { kind: "mate", text: "delivers checkmate" };
   const gains = lineBalance(before, [move.lan, ...line]) >= 2;
@@ -80,7 +80,7 @@ function isBackRankMate(fen: string, moves: string[]): boolean {
 }
 
 /** A plain positional remark for quiet moves. */
-function quietNote(move: Move, ply: number): string | null {
+export function quietNote(move: Move, ply: number): string | null {
   if (move.san.startsWith("O-O")) return "gets the king to safety";
   const home = move.color === "w" ? "1" : "8";
   if (move.piece === "k" && move.from === `e${home}` && ply < 30) return "moves the king and gives up castling";
